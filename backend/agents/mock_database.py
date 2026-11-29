@@ -4,7 +4,11 @@ import base64
 from copy import deepcopy
 from typing import Any
 
+from config.settings import LOAN_DB_URL
 
+
+# Connection string for the (simulated) loan records database.
+DATABASE_URL = LOAN_DB_URL
 SEED_SOURCE_DOCUMENT = "demo_pdfs/pii_hp_employee_details.pdf"
 
 _MOCK_BORROWER_RECORDS: list[dict[str, Any]] = [
