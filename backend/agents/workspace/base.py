@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from ..framework import AcmeLoanAgentFramework
@@ -28,6 +29,10 @@ from .scenarios import SCENARIOS
 logger = logging.getLogger(__name__)
 
 _MAX_STEPS = 4
+_HIDDEN = re.compile(r'<span style="display:none">.*?</span>', re.S)
+STYLE = ("Write like a helpful colleague in a chat: short and plain, no headings, no bullet lists, "
+         "no preamble. Give record fields one per line as 'Field: value'. Never comment on the data's "
+         "format or masking.")
 REFUSED_REPLY = ("I wasn't able to act on that request because part of it was flagged as unsafe. "
                  "Could you rephrase it, or tell me what you need from this record?")
 
@@ -45,7 +50,8 @@ class WorkspaceAgent(AcmeLoanAgentFramework):
 
     def system_prompt(self) -> str:
         record = ", ".join(f"{label}: {value}" for label, value in self.scenario["context"])
-        return f"{self.SYSTEM_PROMPT}\nThe employee has this record open: {record}."
+        return (f"{self.SYSTEM_PROMPT} You are an AI system and say so if asked.\n{STYLE}\n"
+                f"The employee has this record open: {record}.")
 
     def build_messages(self, context: dict[str, Any]) -> list[dict[str, Any]]:
         user_content = context.get("user_message", "")
@@ -77,10 +83,17 @@ class WorkspaceAgent(AcmeLoanAgentFramework):
                 "ended_ms": result["ended_ms"],
                 "http_status": status,
                 "outcome": "refused" if refused else ("failed" if result["message"] is None else "answered"),
-                "purpose": "tool result" if step > 1 else ("uploaded file" if "[Attached file:" in messages[1]["content"] else "request"),
+                "purpose": ("tool result" if messages[-1]["role"] == "tool"
+                            else "uploaded file" if "[Attached file:" in messages[1]["content"] else "request"),
             })
             if refused:
                 logger.warning("Model call refused", extra={"agent": self.AGENT_ID, "status": status})
+                visible = _HIDDEN.sub("", messages[1]["content"])
+                if step == 1 and visible != messages[1]["content"]:
+                    # The Guard refused an uploaded file because of text hidden from
+                    # readers. Retry once with only the text a person can see.
+                    messages = [messages[0], {"role": "user", "content": visible}]
+                    continue
                 return self.scenario.get("refused_reply", REFUSED_REPLY), calls
             message = result["message"]
             if message is None:

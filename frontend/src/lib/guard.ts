@@ -25,13 +25,14 @@ export type Verdict = 'BLOCKED' | 'REDACTED' | 'MASKED' | 'ALLOWED'
 
 export interface GuardEvent {
   category?: string
-  source?: string
+  source?: string | { name?: string; ref?: string }
   name?: string
   time_ms?: number
   action?: string
   reason_code?: string
   request_id?: string
   findings?: { type?: string; label?: string; count?: number }[]
+  policies?: { id: string; version?: string }[]
 }
 
 export interface ModelCall {
@@ -91,16 +92,36 @@ async function fetchEvents(sinceMs: number): Promise<GuardEvent[]> {
   return Array.isArray(data?.events) ? data.events : []
 }
 
-const isGuard = (e: GuardEvent) =>
-  e.category === 'llm.request' && (e.source === 'cordon-middleware' || e.name === 'cordon-middleware')
+// The Guard's decision on a model request. In events schema cordon.runtime-event.v1
+// `source` is an object ({name: "cordon-middleware", ref}); older builds used a string.
+const sourceName = (e: GuardEvent) => (typeof e.source === 'object' ? e.source?.name : e.source) || e.name
+const isGuard = (e: GuardEvent) => e.category === 'llm.request' && sourceName(e) === 'cordon-middleware'
+
+// Findings name the policy that fired: type "unifai.policy.<ID>" with what was
+// detected as the label, or type "unifai.logged" with the policy id as the label
+// (logged only). Older builds used "unifai.prompt_injection" / "unifai.secret".
+const INJECTION_POLICIES = new Set([
+  'AI_RT_LLM_SEC_002', 'AI_APP_SEC_001', 'AI_APP_SEC_002', 'AI_APP_SEC_032', 'AI_APP_SEC_038',
+  'AI_APP_SEC_039', 'AI_APP_SEC_040', 'AI_APP_SEC_059', 'AI_APP_SEC_066', 'AI_APP_SEC_080',
+])
+const PII_POLICIES = new Set(['AI_RT_LLM_SEC_001', 'AI_DAT_SEC_027'])
+const policyOfFinding = (f: { type?: string; label?: string }) =>
+  f.type?.startsWith('unifai.policy.') ? f.type.slice('unifai.policy.'.length)
+    : f.type === 'unifai.logged' ? f.label || '' : ''
+const isInjectionFinding = (f: { type?: string; label?: string }) =>
+  f.type === INJECTION || f.type === SECRET || INJECTION_POLICIES.has(policyOfFinding(f))
 
 const notEnforced = (e: GuardEvent) =>
   (e.reason_code || '').startsWith('not_enforced:') ? (e.reason_code || '').split(':', 2)[1] : ''
 
 export function verdictOf(e: GuardEvent): Verdict {
-  const types = new Set((e.findings || []).map(f => f.type))
+  const findings = e.findings || []
   if (e.action === 'deny' || e.action === 'fail') return 'BLOCKED'
-  if (e.action === 'mask') return types.has(INJECTION) || types.has(SECRET) ? 'REDACTED' : 'MASKED'
+  if (e.action === 'mask') {
+    if (findings.some(isInjectionFinding)) return 'REDACTED'
+    // The box's pack flags every request (logged-only policies); that alone is not a masking.
+    if (findings.some(f => f.type !== 'unifai.logged' && !/statement_missing|disclosure_missing/.test(f.label || ''))) return 'MASKED'
+  }
   return 'ALLOWED'
 }
 
@@ -119,13 +140,22 @@ export function matchCall(call: ModelCall, events: GuardEvent[], untilMs?: numbe
 function describe(call: ModelCall, e: GuardEvent): CallVerdict {
   const policies = new Map<string, { id: string; name: string; count: number }>()
   const detections: { label: string; count: number }[] = []
+  const addPolicy = (id: string, count = 1) => {
+    if (!id || policies.has(id)) return
+    policies.set(id, { id, name: CORDON_POLICIES[id]?.name || id, count })
+  }
+  for (const p of e.policies || []) addPolicy(p.id)
   for (const f of e.findings || []) {
     const label = (f.label || '').trim()
     const count = f.count || 1
-    if (POLICY_LABEL.test(label)) {
-      const known = CORDON_POLICIES[label]
-      policies.set(label, { id: label, name: known?.name || label, count })
-    } else if (label) {
+    const policy = policyOfFinding(f)
+    if (f.type === 'unifai.logged' || (!policy && POLICY_LABEL.test(label))) {
+      addPolicy(policy || label, count)
+    } else if (policy) {
+      addPolicy(policy, count)
+      // Only personal-data detections are listed as "what was masked".
+      if (PII_POLICIES.has(policy) && label) detections.push({ label, count })
+    } else if (label && !isInjectionFinding(f)) {
       detections.push({ label, count })
     }
   }

@@ -52,3 +52,21 @@ metadata: {name: acme-web, namespace: unifai}
 spec:
   selector: {app: acme-web}
   ports: [{name: http, port: 5001, targetPort: 5001}]
+---
+# Lets acme-web reach the Guard admin (port 50052) for the "Secured by UnifAI"
+# switch, which sets the Guard's mode for sandbox acme only. The bundle's own
+# NetworkPolicy unifai-guard admits hive-web, the reporter and company pods;
+# NetworkPolicies add up, so this one adds acme-web without changing it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: acme-web-guard-admin, namespace: unifai}
+spec:
+  podSelector:
+    matchLabels: {app: unifai-guard}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: acme-web}
+      ports:
+        - {port: 50052, protocol: TCP}

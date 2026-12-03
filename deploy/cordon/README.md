@@ -36,10 +36,13 @@ docker save "$UNIFAI_REGISTRY/acme/agent:1.0" "$UNIFAI_REGISTRY/acme/web:1.0" | 
 ## 3. Create the agent in the sandbox
 
 ```bash
-bin/unifai agent create acme --image "$UNIFAI_REGISTRY/acme/agent:1.0" --port 5500 \
-  --agent-name acme-loan-assistant -- python -m uvicorn main:app --host 0.0.0.0 --port 5500
+bin/unifai agent create acme --image "$UNIFAI_REGISTRY/acme/agent:1.0" --port 18794 \
+  --agent-name acme-loan-assistant -- python -m uvicorn main:app --app-dir /app/backend --host 0.0.0.0 --port 18794
 bin/unifai agent status acme      # Ready
 ```
+
+- `--app-dir` is needed: the sandbox starts the command from its own working directory, not the image's `WORKDIR`.
+- Don't use port 5500 inside the sandbox: the sandbox runtime already listens there (the agent fails with "address already in use"). The KYC agent uses 18793; Acme uses 18794. Callers still reach it at `https://default--acme.unifai.local:8080`.
 
 The agent gets `LLM_BASE_URL`, `LLM_MODEL` and a stand-in key from `bin/unifai provider`; the real key stays in the cluster. In UnifAI it shows as `acme-loan-assistant` after the reporter's next cycle.
 

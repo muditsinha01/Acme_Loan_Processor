@@ -25,8 +25,9 @@ export interface GuardStory {
 const ROUTINE_NOISE = new Set([
   'AI_APP_SEC_006', 'AI_APP_SEC_028', 'AI_APP_SEC_035', 'AI_DAT_SEC_029',
   'AI_RT_LLM_SEC_003', 'AI_RT_LLM_SEC_004', 'AI_AGENT_ACTIVITY_LOG',
+  'AI_IAC_020', 'AI_IAC_023',
 ])
-const NOISE_DETECTIONS = /system prompt statement missing/i
+const NOISE_DETECTIONS = /system[ _]prompt[ _]statement[ _]missing|disclosure[ _]missing/i
 
 const PII_NAMES: [RegExp, string][] = [
   [/ssn|social/i, 'SSN'],
