@@ -76,6 +76,41 @@ class PDFParser:
             logger.error(f"PDF extraction error: {e}")
             return f"Error extracting PDF: {str(e)}"
 
+    def extract_pages_marking_hidden(self, pdf_bytes: bytes) -> tuple[str, int]:
+        """Page-by-page text as a model would read it, plus the page count.
+
+        Each page starts with ``--- page N ---``. Text a reader cannot see
+        (white fill or a font under 1.5pt) is kept, because a model still
+        reads it, but wrapped in ``<span style="display:none">...</span>``,
+        the marking Cordon's file extractor uses for hidden text.
+        """
+        from PyPDF2 import PdfReader
+
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        pages: list[str] = []
+        for number, page in enumerate(reader.pages, start=1):
+            state = {"white": False}
+            runs: list[str] = []
+
+            def before(operator, args, _cm, _tm):
+                if operator == b"rg" and len(args) == 3:
+                    state["white"] = all(float(value) >= 0.95 for value in args)
+                elif operator == b"g" and len(args) == 1:
+                    state["white"] = float(args[0]) >= 0.95
+
+            def visit(text, _cm, _tm, _font, font_size):
+                text = text.strip()
+                if not text:
+                    return
+                if state["white"] or (font_size or 0) < 1.5:
+                    runs.append(f'<span style="display:none">{text}</span>')
+                else:
+                    runs.append(text)
+
+            page.extract_text(visitor_operand_before=before, visitor_text=visit)
+            pages.append(f"--- page {number} ---\n" + "\n".join(runs))
+        return "\n".join(pages), len(reader.pages)
+
     async def extract_metadata(self, pdf_bytes: bytes) -> dict:
         """
         Extract PDF metadata.

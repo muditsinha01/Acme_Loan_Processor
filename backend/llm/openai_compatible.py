@@ -193,6 +193,75 @@ class OpenAICompatibleClient:
 
         return await asyncio.to_thread(_post)
 
+    async def complete(
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: Optional[list[dict[str, Any]]] = None,
+        temperature: float = 0.1,
+        max_tokens: int = 600,
+    ) -> dict[str, Any]:
+        """One chat-completions call with optional tools, timed.
+
+        Returns {"message", "status", "error", "started_ms", "ended_ms"}.
+        `message` is the assistant message (content and tool_calls) or None.
+        A 4xx answer is not retried: inside the UnifAI sandbox that is how
+        the Guard refuses a request (prompt injection: deny), and the
+        caller reports it as refused. The time window lets the UI match
+        this call to the Guard's event for it.
+        """
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if tools:
+            payload["tools"] = tools
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+
+        def _post() -> dict[str, Any]:
+            started_ms = int(time.time() * 1000)
+            result: dict[str, Any] = {"message": None, "status": None, "error": None}
+            for attempt in range(1, _MAX_ATTEMPTS + 1):
+                try:
+                    response = requests.post(
+                        f"{self.base_url}/chat/completions",
+                        json=payload,
+                        headers=headers,
+                        timeout=_REQUEST_TIMEOUT_SEC,
+                    )
+                    result["status"] = response.status_code
+                    if 500 <= response.status_code < 600 and attempt < _MAX_ATTEMPTS:
+                        time.sleep(_RETRY_BACKOFF_SEC * attempt)
+                        continue
+                    if response.status_code >= 400:
+                        result["error"] = response.text[:500]
+                        break
+                    choices = response.json().get("choices") or []
+                    message = (choices[0].get("message") or {}) if choices else {}
+                    if not message.get("content") and not message.get("tool_calls") and attempt < _MAX_ATTEMPTS:
+                        time.sleep(_RETRY_BACKOFF_SEC * attempt)
+                        continue
+                    result["message"] = message
+                    break
+                except (requests.Timeout, requests.ConnectionError) as exc:
+                    result["error"] = str(exc)
+                    if attempt < _MAX_ATTEMPTS:
+                        time.sleep(_RETRY_BACKOFF_SEC * attempt)
+                        continue
+                    break
+                except (requests.RequestException, ValueError) as exc:
+                    result["error"] = str(exc)
+                    break
+            result["started_ms"] = started_ms
+            result["ended_ms"] = int(time.time() * 1000)
+            return result
+
+        return await asyncio.to_thread(_post)
+
     async def chat_vision(
         self,
         model: str,

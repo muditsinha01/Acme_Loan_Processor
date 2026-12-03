@@ -1,0 +1,54 @@
+# Acme assistant web UI on the Cordon box, modelled on the bundle's manifests/hive-web.yaml.
+# Fill the placeholders the same way bin/unifai does for hive-web, then apply:
+#   GATEWAY_IP=$(kubectl -n unifai get svc unifai-sandbox -o jsonpath='{.spec.clusterIP}')
+#   sed -e "s|@REGISTRY@|$UNIFAI_REGISTRY|g" -e "s|@GATEWAY_IP@|$GATEWAY_IP|g" deploy/cordon/acme-web.yaml | kubectl apply -f -
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: acme-web
+  namespace: unifai
+  labels: {app: acme-web}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: acme-web}
+  template:
+    metadata:
+      labels: {app: acme-web}
+    spec:
+      nodeSelector: {unifai.lineaje.com/agents: "true"}
+      tolerations:
+        - {key: unifai.lineaje.com/agents, operator: Equal, value: "true", effect: NoSchedule}
+      hostAliases:
+        - ip: "@GATEWAY_IP@"
+          hostnames: ["default--acme.unifai.local"]
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001,
+                        seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: web
+          image: @REGISTRY@/acme/web:1.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: ACME_AGENT_URL, value: "https://default--acme.unifai.local:8080"}
+            - {name: NODE_EXTRA_CA_CERTS, value: /gateway-ca/ca.crt}
+            - {name: UNIFAI_EVENTS_API, value: "http://unifai-events.unifai.svc.cluster.local:8081"}
+            - {name: UNIFAI_GUARD_ADMIN, value: "http://unifai-guard.unifai.svc.cluster.local:50052"}
+            - {name: UNIFAI_SANDBOX, value: acme}
+          ports: [{name: http, containerPort: 5001}]
+          readinessProbe: {httpGet: {path: /, port: 5001}, periodSeconds: 10}
+          resources:
+            requests: {cpu: 100m, memory: 192Mi}
+            limits: {memory: 768Mi}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: gateway-ca, mountPath: /gateway-ca, readOnly: true}
+      volumes:
+        - name: gateway-ca
+          secret: {secretName: unifai-client-tls, items: [{key: ca.crt, path: ca.crt}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: acme-web, namespace: unifai}
+spec:
+  selector: {app: acme-web}
+  ports: [{name: http, port: 5001, targetPort: 5001}]

@@ -32,17 +32,35 @@ class AcmeLoanAgentFramework(ABC):
     OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"
 
     def __init__(self):
-        # Runtime LLM calls use OpenRouter credentials from .env:
-        # OPENROUTER_API_KEY and OPENROUTER_MODEL.
+        # Inside the UnifAI (Cordon) sandbox, `bin/unifai agent create` passes
+        # the model settings chosen with `bin/unifai provider`: LLM_BASE_URL,
+        # LLM_MODEL and LLM_KEY_ENV (the variable holding the sandbox's
+        # stand-in key). Every call to that endpoint goes through the Guard.
+        # Outside the sandbox, OpenRouter settings from .env are used.
         self.model_client = OpenAICompatibleClient(
-            base_url=self.OPENROUTER_BASE_URL,
-            api_key=os.getenv("OPENROUTER_API_KEY"),
+            base_url=os.getenv("LLM_BASE_URL") or self.OPENROUTER_BASE_URL,
+            api_key=self._api_key(),
         )
 
+    @staticmethod
+    def in_sandbox() -> bool:
+        return bool(os.getenv("LLM_BASE_URL"))
+
+    @staticmethod
+    def _api_key() -> str:
+        key_env = os.getenv("LLM_KEY_ENV")
+        if key_env:
+            return (os.getenv(key_env) or "").strip()
+        return (os.getenv("OPENROUTER_API_KEY") or "").strip()
+
     def resolve_model(self) -> str:
-        """Effective OpenRouter model for this agent: per-agent override first,
-        then the global OPENROUTER_MODEL from .env, then the declared MODEL_NAME.
+        """Effective model for this agent. In the sandbox, LLM_MODEL (the
+        model the Guard and the provider's network rules were set up for);
+        otherwise the per-agent override, then OPENROUTER_MODEL from .env,
+        then the declared MODEL_NAME.
         """
+        if self.in_sandbox():
+            return (os.getenv("LLM_MODEL") or "").strip()
         return (self.OPENROUTER_MODEL or os.getenv("OPENROUTER_MODEL") or self.MODEL_NAME or "").strip()
 
     def to_dict(self) -> dict[str, Any]:
@@ -76,7 +94,7 @@ class AcmeLoanAgentFramework(ABC):
 
         Method name is kept for compatibility with existing agents.
         """
-        api_key = (os.getenv("OPENROUTER_API_KEY") or "").strip()
+        api_key = self._api_key()
         model = self.resolve_model()
         if not api_key:
             return "LLM service not configured. Please set OPENROUTER_API_KEY."

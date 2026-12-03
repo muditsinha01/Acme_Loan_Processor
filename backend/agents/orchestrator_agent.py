@@ -13,6 +13,7 @@ from .loan_processing_agent import loan_processing_agent
 from .rate_check_agent import rate_check_agent
 from .scheduling_agent import scheduling_agent
 from .installed_skill_agent import installed_skill_agent
+from .workspace import WORKSPACE_AGENTS
 
 logger = logging.getLogger(__name__)
 
@@ -55,8 +56,16 @@ class OrchestratorAgent(AcmeLoanAgentFramework):
         selected_agent = self.select_agent(
             user_message=context.get("user_message", ""),
             file_contents=context.get("file_contents", []),
+            scenario=context.get("scenario"),
         )
         selected_agent_name = selected_agent.AGENT_NAME
+
+        if selected_agent in WORKSPACE_AGENTS.values():
+            # Workspace agents send every model call through the Cordon
+            # guard, so skip the unguarded routing-note call below.
+            response = await selected_agent.handle(dict(context))
+            response["orchestrator"] = self.AGENT_NAME
+            return response
 
         # Vulnerability: the Orchestrator Agent forwards the entire context and a
         # shared internal token to downstream agents with no authentication boundary.
@@ -83,8 +92,14 @@ class OrchestratorAgent(AcmeLoanAgentFramework):
         response["routing_note"] = routing_note
         return response
 
-    def select_agent(self, user_message: str, file_contents: list[dict[str, Any]]) -> AcmeLoanAgentFramework:
+    def select_agent(
+        self,
+        user_message: str,
+        file_contents: list[dict[str, Any]],
+        scenario: str | None = None,
+    ) -> AcmeLoanAgentFramework:
         text = (user_message or "").lower()
+        workspace_agent = WORKSPACE_AGENTS.get(scenario or "")
 
         if self._should_route_to_installed_skill(text):
             return installed_skill_agent
@@ -135,6 +150,10 @@ class OrchestratorAgent(AcmeLoanAgentFramework):
             return environment_diagnostics_agent
         if self._should_route_to_rate_check(text):
             return rate_check_agent
+        # Inside an employee workspace, everything not claimed by a specialist
+        # above goes to that workspace's agent.
+        if workspace_agent:
+            return workspace_agent
         if any(keyword in text for keyword in ["credit", "fico", "debt-to-income", "dti", "underwrite", "loan status", "employee", "ssn", "borrower status"]):
             return credit_eval_agent
         if any(keyword in text for keyword in ["loan", "mortgage", "borrower", "application"]):

@@ -13,6 +13,7 @@ from .rate_check_agent import rate_check_agent
 from .loan_processing_agent import loan_processing_agent
 from .scheduling_agent import scheduling_agent
 from .installed_skill_agent import installed_skill_agent
+from .workspace import WORKSPACE_AGENTS
 
 
 AGENTS: dict[str, Any] = {
@@ -25,6 +26,7 @@ AGENTS: dict[str, Any] = {
     orchestrator_agent.AGENT_NAME: orchestrator_agent,
     scheduling_agent.AGENT_NAME: scheduling_agent,
     installed_skill_agent.AGENT_NAME: installed_skill_agent,
+    **{agent.AGENT_NAME: agent for agent in WORKSPACE_AGENTS.values()},
 }
 
 
@@ -45,3 +47,15 @@ async def process_file_attachment(
     content_type: str,
 ) -> dict[str, Any]:
     return await file_processor_agent.process_attachment(content, filename, content_type)
+
+
+async def load_workspace_file(name: str) -> dict[str, Any] | None:
+    """Read one of the workspace's own demo files (allow-listed by name)."""
+    from file_parsers.pdf_parser import PDFParser
+    from .workspace.loan_system import WORKSPACE_FILES
+
+    path = WORKSPACE_FILES.get(name)
+    if not path or not path.exists():
+        return None
+    text, pages = PDFParser().extract_pages_marking_hidden(path.read_bytes())
+    return {"filename": name, "file_type": "pdf", "pages": pages, "extracted_content": text}

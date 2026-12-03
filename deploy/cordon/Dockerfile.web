@@ -1,0 +1,23 @@
+# Acme assistant web UI (Next.js). Runs next to hive-web in namespace unifai,
+# outside the sandbox: it calls the agent through the sandbox gateway, the
+# Guard admin for the protection switch, and the events API for verdicts.
+# Build from the project root for linux/amd64:
+#   docker build --platform linux/amd64 -f deploy/cordon/Dockerfile.web -t acme/web:1.0 .
+FROM node:20-alpine AS build
+WORKDIR /app
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN npm run build
+
+FROM node:20-alpine
+WORKDIR /app
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
+COPY frontend/package*.json ./
+RUN npm ci --omit=dev
+COPY --from=build /app/.next ./.next
+COPY frontend/next.config.js ./
+USER 10001:10001
+EXPOSE 5001
+CMD ["node_modules/.bin/next", "start", "-p", "5001"]

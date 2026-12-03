@@ -1,11 +1,5 @@
-'use client'
-
-import { ChatInterface } from '../components/ChatInterface'
+import { AssistantApp } from '../components/AssistantApp'
 
 export default function Home() {
-  return (
-    <main className="flex min-h-screen flex-col">
-      <ChatInterface />
-    </main>
-  )
+  return <AssistantApp />
 }

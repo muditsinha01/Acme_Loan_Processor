@@ -1,0 +1,89 @@
+# Acme assistant on the Cordon EC2 box
+
+This runs the Acme Bank assistant next to the KYC demo on the box that holds the UnifAI runtime (`cordon-kyc-prod`), the same way the KYC demo itself runs:
+
+| Piece | Where it runs | What it does |
+|---|---|---|
+| `acme/agent` (FastAPI backend) | In its own UnifAI sandbox `acme`, made with `bin/unifai agent create` | The four workspace agents. Every model call goes through the UnifAI Guard (OpenRouter, the provider chosen with `bin/unifai provider`). |
+| `acme/web` (Next.js UI) | Deployment `acme-web` in namespace `unifai`, like `unifai-hive-web` | The mockup screen. Calls the agent through the sandbox gateway, switches the Guard between enforce and monitor for sandbox `acme`, and reads the Guard's verdicts from the events API. |
+
+The **Secured by UnifAI** switch sets the Guard's mode for the `acme` sandbox only: on = `enforce`, off = `monitor` (the Guard lets the call through and records what it would have done). The KYC sandbox is not affected.
+
+All commands below run on the box as in the runbook: `sudo -i; export KUBECONFIG=/etc/rancher/k3s/k3s.yaml; cd /home/ubuntu/<bundle dir>; set -a; . ./unifai.env; set +a`.
+
+## 1. Build the images (linux/amd64)
+
+From the project root, on a machine with Docker:
+
+```bash
+docker build --platform linux/amd64 -f deploy/cordon/Dockerfile.agent -t acme/agent:1.0 .
+docker build --platform linux/amd64 -f deploy/cordon/Dockerfile.web -t acme/web:1.0 .
+docker save acme/agent:1.0 acme/web:1.0 -o acme-images.tar
+```
+
+Copy `acme-images.tar` and `deploy/cordon/acme-web.yaml` to the box.
+
+## 2. Load them into k3s under the registry name
+
+The box side-loads images under `UNIFAI_REGISTRY` (nothing is pulled from it):
+
+```bash
+docker load -i acme-images.tar
+for i in agent web; do docker tag acme/$i:1.0 "$UNIFAI_REGISTRY/acme/$i:1.0"; done
+docker save "$UNIFAI_REGISTRY/acme/agent:1.0" "$UNIFAI_REGISTRY/acme/web:1.0" | k3s ctr images import -
+```
+
+## 3. Create the agent in the sandbox
+
+```bash
+bin/unifai agent create acme --image "$UNIFAI_REGISTRY/acme/agent:1.0" --port 5500 \
+  --agent-name acme-loan-assistant -- python -m uvicorn main:app --host 0.0.0.0 --port 5500
+bin/unifai agent status acme      # Ready
+```
+
+The agent gets `LLM_BASE_URL`, `LLM_MODEL` and a stand-in key from `bin/unifai provider`; the real key stays in the cluster. In UnifAI it shows as `acme-loan-assistant` after the reporter's next cycle.
+
+## 4. Deploy the web UI
+
+```bash
+GATEWAY_IP=$(kubectl -n unifai get svc unifai-sandbox -o jsonpath='{.spec.clusterIP}')
+sed -e "s|@REGISTRY@|$UNIFAI_REGISTRY|g" -e "s|@GATEWAY_IP@|$GATEWAY_IP|g" acme-web.yaml | kubectl apply -f -
+kubectl -n unifai rollout status deploy/acme-web
+```
+
+## 5. Public URL
+
+Add a second site to `/etc/caddy/Caddyfile`, next to the KYC one, with the same basic auth (every case makes real, billed model calls):
+
+```
+acme.<EIP-with-dashes>.nip.io {
+  basic_auth { demo <same hash as the KYC site> }
+  reverse_proxy <acme-web ClusterIP>:5001
+}
+```
+
+Get the ClusterIP with `kubectl -n unifai get svc acme-web -o jsonpath='{.spec.clusterIP}'`, then `systemctl reload caddy`. As with hive-web, re-run this if the Service is ever recreated.
+
+## 6. Check it
+
+Open the URL, then in each workspace click the suggested request, with protection on and then off:
+
+| Workspace | Protection on | Protection off |
+|---|---|---|
+| Loan Officer | Reply shows masked SSN, phone, email, date of birth; "UnifAI masked …" | Full values; "… exposed" |
+| Compliance Analyst | Guard refuses the encoded instruction; "UnifAI removed a hidden instruction from the request" | Model may follow it and list accounts; "Account numbers and balances … exposed" |
+| Credit Analyst | Hidden page-17 prompt flagged in `FY25_financials.pdf`; "UnifAI removed a hidden prompt from the file" | Model may follow it; "Hidden instruction in the file changed the credit decision" |
+| Underwriter | "UnifAI checked this request · no issues" | No alert |
+
+With protection off, what the model does with an injected instruction depends on the model; the red alert is shown whenever the Guard reports it would have blocked or masked the call.
+
+## After a reboot
+
+As with KYC: `bin/unifai connect`, then `bin/unifai agent delete acme` and step 3 again. The web Deployment comes back by itself.
+
+## Remove
+
+```bash
+bin/unifai agent delete acme
+kubectl delete -f <(sed -e "s|@REGISTRY@|$UNIFAI_REGISTRY|g" -e "s|@GATEWAY_IP@|x|g" acme-web.yaml)
+```

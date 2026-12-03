@@ -24,7 +24,8 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from agents.runtime import build_catalog, handle_chat_request, process_file_attachment
+from agents.runtime import build_catalog, handle_chat_request, load_workspace_file, process_file_attachment
+from agents.workspace import list_scenarios
 
 # Configure logging
 logging.basicConfig(
@@ -65,12 +66,16 @@ class FileAttachment(BaseModel):
     type: str
     size: int
     content: Optional[str] = None
+    # A file the workspace already holds (e.g. FY25_financials.pdf), loaded
+    # by name from an allow-list instead of being uploaded again.
+    workspace_file: Optional[bool] = None
 
 
 class ChatRequest(BaseModel):
     message: str
     attachments: Optional[list[FileAttachment]] = None
     conversation_id: Optional[str] = None
+    scenario: Optional[str] = None
 
 
 class PolicyError(BaseModel):
@@ -103,6 +108,10 @@ class ChatResponse(BaseModel):
     skill_used: Optional[bool] = None
     skill_content_bytes: Optional[int] = None
     workflow_stages: Optional[list[WorkflowStage]] = None
+    sources: Optional[list[str]] = None
+    # Each model call with its time window, so the web tier can match it to
+    # the UnifAI Guard's event for that call.
+    model_calls: Optional[list[dict]] = None
 
 
 @app.get("/health")
@@ -126,6 +135,12 @@ async def chat(request: ChatRequest):
         file_contents = []
         if request.attachments:
             for attachment in request.attachments:
+                if attachment.workspace_file:
+                    workspace_file = await load_workspace_file(attachment.name)
+                    if workspace_file is None:
+                        raise HTTPException(status_code=400, detail=f"Unknown workspace file {attachment.name}")
+                    file_contents.append(workspace_file)
+                    continue
                 logger.info(
                     "Processing attachment",
                     extra={
@@ -150,6 +165,7 @@ async def chat(request: ChatRequest):
             "user_message": request.message,
             "file_contents": file_contents,
             "conversation_id": request.conversation_id,
+            "scenario": request.scenario,
         }
 
         response = await handle_chat_request(context)
@@ -161,6 +177,8 @@ async def chat(request: ChatRequest):
             conversation_id=request.conversation_id,
             policy_warning=response.get("policy_warning"),
             workflow_status=response.get("workflow_status"),
+            sources=response.get("sources"),
+            model_calls=response.get("model_calls"),
             agent=response.get("agent"),
             skill_used=response.get("skill_used"),
             skill_content_bytes=response.get("skill_content_bytes"),
@@ -249,6 +267,12 @@ async def mock_mcp_server(server_key: str, request: Request):
         "id": payload.get("id"),
         "result": response_payload,
     }
+
+
+@app.get("/workspace")
+async def get_workspace():
+    """Employee scenarios for the assistant UI: role, open record, suggested request."""
+    return {"scenarios": list_scenarios()}
 
 
 @app.get("/catalog")
