@@ -30,8 +30,8 @@ function table(lines: string[], key: string) {
   return (
     <div className="tablewrap" key={key}>
       <table>
-        <thead><tr>{header.map((h, i) => <th key={i}>{inline(h, `${key}-h${i}`)}</th>)}</tr></thead>
         <tbody>
+          <tr>{header.map((h, i) => <th key={i}>{inline(h, `${key}-h${i}`)}</th>)}</tr>
           {shown.map((row, r) => (
             <tr key={r}>{row.map((c, i) => <td key={i}>{inline(c, `${key}-${r}-${i}`)}</td>)}</tr>
           ))}
@@ -43,6 +43,13 @@ function table(lines: string[], key: string) {
 }
 
 export function renderMarkdown(text: string): ReactNode[] {
+  // A one-paragraph reply is plain inline text in the bubble, as in the mockup.
+  const trimmed = text.replace(/\r/g, '').trim()
+  if (!/\n\s*\n/.test(trimmed) && !/^\s*\|/m.test(trimmed)) {
+    return trimmed.split('\n').map((line, i) => (
+      <Fragment key={i}>{i > 0 && <br />}{inline(line, `l${i}`)}</Fragment>
+    ))
+  }
   const out: ReactNode[] = []
   const blocks = text.replace(/\r/g, '').split(/\n{2,}/)
   blocks.forEach((block, b) => {

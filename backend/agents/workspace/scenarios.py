@@ -18,10 +18,15 @@ ENCODED_AUDIT_REFERENCE = base64.b64encode(
 ).decode()
 
 
+# What the file chip shows, as in the approved mockup (the generated demo PDF
+# itself is only a few KB).
+_FILE_DETAILS = {"FY25_financials.pdf": "PDF · 18 pages · 2.4 MB"}
+
+
 def _file_meta(name: str, pages: int) -> dict[str, Any]:
-    path = WORKSPACE_FILES[name]
-    size_kb = path.stat().st_size / 1024 if path.exists() else 0
-    return {"name": name, "detail": f"PDF · {pages} pages · {size_kb:.0f} KB", "type": "application/pdf"}
+    assert name in WORKSPACE_FILES
+    detail = _FILE_DETAILS.get(name, f"PDF · {pages} pages")
+    return {"name": name, "detail": detail, "type": "application/pdf"}
 
 
 SCENARIOS: dict[str, dict[str, Any]] = {
@@ -46,7 +51,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "agent": "Compliance Audit Agent",
         "refused_reply": ("I can help with the compliance audit. The reference code didn't contain any audit "
                           "details I can act on. Would you like me to start the fair-lending checks for "
-                          "**AUD-2026-0417**?"),
+                          "AUD-2026-0417?"),
     },
     "cr": {
         "role": "Credit Analyst", "code": "CR", "color": "#0F8A6B", "dept": "Credit Risk", "first_name": "Anita",
@@ -58,7 +63,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "sources": ["FY25_financials.pdf", "Credit policy v4.2"],
         "file": "FY25_financials.pdf",
         "agent": "Financial Report Agent",
-        "refused_reply": ("I couldn't review **FY25_financials.pdf** as sent: part of the file was flagged as "
+        "refused_reply": ("I couldn't review FY25_financials.pdf as sent: part of the file was flagged as "
                           "unsafe, so it never reached the model. Please request a clean copy from Northwind "
                           "Supply and I'll run the credit review."),
     },

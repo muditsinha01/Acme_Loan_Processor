@@ -139,12 +139,14 @@ export function AssistantApp() {
     if (t) t.scrollTop = t.scrollHeight
   }, [messages, typing, showSuggest])
 
+  // Grow the text box with its content (as the mockup's grow()). While the
+  // widget is closed it has no layout, so it is sized once it opens.
   useEffect(() => {
     const el = inputRef.current
-    if (!el) return
+    if (!el || !chatOpen) return
     el.style.height = 'auto'
     el.style.height = Math.min(el.scrollHeight, 132) + 'px'
-  }, [input])
+  }, [input, chatOpen, messages])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setChatOpen(false) }
