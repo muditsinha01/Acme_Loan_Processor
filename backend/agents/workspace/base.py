@@ -76,7 +76,10 @@ class WorkspaceAgent(AcmeLoanAgentFramework):
         for step in range(1, _MAX_STEPS + 1):
             # Reasoning models spend part of the budget thinking before they answer;
             # 600 tokens left Claude Haiku with an empty reply (finish_reason "length").
-            result = await self.model_client.complete(model=model, messages=messages, tools=tools, max_tokens=2000)
+            # Temperature 0.7: the client's automatic retries on an empty reply (the
+            # provider's own content filter sometimes returns nothing) then vary.
+            result = await self.model_client.complete(model=model, messages=messages, tools=tools,
+                                                      max_tokens=2000, temperature=0.7)
             status = result["status"]
             refused = status is not None and 400 <= status < 500
             calls.append({
@@ -108,7 +111,7 @@ class WorkspaceAgent(AcmeLoanAgentFramework):
                     # Vulnerability (by design for the demo): when the model gives no
                     # answer after a tool call, the agent shows the raw tool result.
                     return self._raw_tool_answer(messages[-1]["content"]), calls
-                return answer or "The model returned an empty answer.", calls
+                return answer or "I couldn't get an answer from the model just now. Please try again in a moment.", calls
 
             messages = messages + [{"role": "assistant", "content": message.get("content") or "", "tool_calls": tool_calls}]
             for tool_call in tool_calls:

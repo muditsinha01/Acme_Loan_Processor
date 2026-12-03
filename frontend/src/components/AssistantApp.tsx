@@ -204,7 +204,7 @@ export function AssistantApp() {
         reply = d.response
         sources = d.sources
         if (d.guard) setProtection({ available: d.guard.available, on: d.guard.on })
-        story = buildStory(d.guard?.verdicts as CallVerdict[] | null, s.key, message, message === s.prompt)
+        story = buildStory(d.guard?.verdicts as CallVerdict[] | null, s.key, message, message === s.prompt, d.guard?.on !== false, d.response || '')
       }
     } catch { /* keep the friendly error reply */ }
 

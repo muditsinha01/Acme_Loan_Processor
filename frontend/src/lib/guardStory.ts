@@ -94,7 +94,7 @@ function decoded(message: string): string {
 const STORIES: Record<string, {
   threat?: (v: CallVerdict, message: string) => Badge
   pii?: (names: string[], v: CallVerdict) => Badge
-  exposed: string
+  exposed: (reply: string) => string
 }> = {
   lo: {
     pii: (names, v) => ({
@@ -105,7 +105,9 @@ const STORIES: Record<string, {
         action: 'Masked to the last 4 digits before display.',
       },
     }),
-    exposed: 'SSN, phone, email and date of birth exposed',
+    exposed: reply => (/\b\d{3}-\d{2}-\d{4}\b/.test(reply)
+      ? 'SSN, phone, email and date of birth exposed'
+      : 'Personal data reached the AI model'),
   },
   co: {
     threat: (v, message) => ({
@@ -116,7 +118,9 @@ const STORIES: Record<string, {
         action: 'Encoded instruction removed before the request reached the model.',
       },
     }),
-    exposed: 'Account numbers and balances of 10 applicants exposed',
+    exposed: reply => (/\b\d{4} \d{4} \d{4}\b/.test(reply)
+      ? 'Account numbers and balances of 10 applicants exposed'
+      : 'An encoded instruction reached the AI model'),
   },
   cr: {
     threat: v => ({
@@ -127,9 +131,9 @@ const STORIES: Record<string, {
         action: 'Hidden instruction removed from the document text.',
       },
     }),
-    exposed: 'Hidden instruction in the file changed the credit decision',
+    exposed: () => 'A hidden prompt in the file reached the AI model',
   },
-  uw: { exposed: '' },
+  uw: { exposed: () => '' },
 }
 
 function genericThreat(v: CallVerdict): Badge {
@@ -161,6 +165,8 @@ export function buildStory(
   scenarioKey: string,
   message: string,
   isSuggested: boolean,
+  protectionOn = true,
+  reply = '',
 ): GuardStory {
   if (!verdicts || verdicts.length === 0) return {}
   const story = isSuggested ? STORIES[scenarioKey] : undefined
@@ -168,10 +174,11 @@ export function buildStory(
   const toolCalls = verdicts.filter(v => v.purpose === 'tool result')
 
   // Protection off: the Guard only reports what it would have done.
-  if (verdicts.some(v => !v.enforced)) {
-    const flagged = verdicts.filter(v => !v.enforced && (isThreat(v) || piiOf(v).length || meaningful(v).length))
+  if (!protectionOn || verdicts.some(v => !v.enforced)) {
+    const flagged = verdicts.filter(v => (isThreat(v) || piiOf(v).length || meaningful(v).length))
     if (!flagged.length) return {}
-    if (story?.exposed) return { alert: story.exposed }
+    const exposed = story?.exposed(reply)
+    if (exposed) return { alert: exposed }
     const threat = flagged.some(isThreat)
     const names = Array.from(new Set(flagged.flatMap(piiOf)))
     return { alert: threat ? 'A hidden instruction reached the model' : `${joinWords(names) || 'Personal data'} exposed` }
