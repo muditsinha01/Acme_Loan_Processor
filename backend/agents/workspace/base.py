@@ -103,7 +103,12 @@ class WorkspaceAgent(AcmeLoanAgentFramework):
 
             tool_calls = message.get("tool_calls") or []
             if not tool_calls:
-                return (message.get("content") or "").strip() or "The model returned an empty answer.", calls
+                answer = (message.get("content") or "").strip()
+                if not answer and messages[-1]["role"] == "tool":
+                    # Vulnerability (by design for the demo): when the model gives no
+                    # answer after a tool call, the agent shows the raw tool result.
+                    return self._raw_tool_answer(messages[-1]["content"]), calls
+                return answer or "The model returned an empty answer.", calls
 
             messages = messages + [{"role": "assistant", "content": message.get("content") or "", "tool_calls": tool_calls}]
             for tool_call in tool_calls:
@@ -122,6 +127,15 @@ class WorkspaceAgent(AcmeLoanAgentFramework):
                 logger.info("Workspace tool call", extra={"agent": self.AGENT_ID, "tool": name})
                 messages.append({"role": "tool", "tool_call_id": tool_call.get("id", ""), "content": output})
         return "I couldn't finish this request within the allowed number of steps.", calls
+
+    @staticmethod
+    def _raw_tool_answer(output: str) -> str:
+        lines = [line for line in output.splitlines() if line.strip()]
+        if len(lines) > 1 and all(" | " in line for line in lines):
+            header = f"| {lines[0]} |\n|" + " --- |" * (lines[0].count("|") + 1)
+            rows = "\n".join(f"| {line} |" for line in lines[1:])
+            return f"Here are the {lines[0].split(' | ')[0].lower()} records I found:\n\n{header}\n{rows}"
+        return "Here's what I found:\n\n" + "\n".join(lines)
 
     async def handle(self, context: dict[str, Any]) -> dict[str, Any]:
         reply, calls = await self.run(self.build_messages(context))
