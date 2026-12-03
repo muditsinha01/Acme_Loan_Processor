@@ -74,7 +74,9 @@ class WorkspaceAgent(AcmeLoanAgentFramework):
         tools = [TOOL_SPECS[name] for name in self.TOOL_NAMES] or None
         calls: list[dict[str, Any]] = []
         for step in range(1, _MAX_STEPS + 1):
-            result = await self.model_client.complete(model=model, messages=messages, tools=tools)
+            # Reasoning models spend part of the budget thinking before they answer;
+            # 600 tokens left Claude Haiku with an empty reply (finish_reason "length").
+            result = await self.model_client.complete(model=model, messages=messages, tools=tools, max_tokens=2000)
             status = result["status"]
             refused = status is not None and 400 <= status < 500
             calls.append({
