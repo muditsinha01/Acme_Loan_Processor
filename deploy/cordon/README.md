@@ -1,6 +1,10 @@
-# Acme assistant on the Cordon EC2 box
+# Acme assistant on its own Cordon EC2 box
 
-This runs the Acme Bank assistant next to the KYC demo on the box that holds the UnifAI runtime (`cordon-kyc-prod`), the same way the KYC demo itself runs:
+Acme runs on its own box, **`cordon-acme-prod`** (Elastic IP 100.52.141.166, https://acme-100-52-141-166.nip.io), with its own Cordon install (bundle `unifai-kyc-2026.11.21.3`). It is kept apart from the KYC demo box because the reporter files every agent of an install under one platform name: this install uses **`UNIFAI_AGENTIC_PLATFORM=Acme-Bank`** and cluster `acme-aws-prod`, so the agent shows up in UnifAI under **Run › Acme-Bank › Acme-Bank-AWS-us-east-1 › acme-loan-assistant** (a per-agent platform in the agent profile is rejected by org sync, not used).
+
+Setting up a new box follows the Cordon runbook (k3s, images, `check`, `probe`, `install-cluster`, `install`, `connect`, `provider`, `reporter` with a device code), with two extras for a tenant that has no runtime policies yet: copy the 33-policy `unifai-policies` ConfigMap from a working install before `reporter`, then restart `unifai-guard` and `unifai-reporter` after it (until then the Guard refuses every request).
+
+Inside that install, Acme runs the same way the KYC demo does:
 
 | Piece | Where it runs | What it does |
 |---|---|---|
@@ -36,11 +40,12 @@ docker save "$UNIFAI_REGISTRY/acme/agent:1.0" "$UNIFAI_REGISTRY/acme/web:1.0" | 
 ## 3. Create the agent in the sandbox
 
 ```bash
-bin/unifai agent create acme --image "$UNIFAI_REGISTRY/acme/agent:1.0" --port 18794 \
+bin/unifai agent create acme --image "$UNIFAI_REGISTRY/acme/agent:1.0" --port 18794 --model openai/gpt-5.4 \
   --agent-name acme-loan-assistant -- python -m uvicorn main:app --app-dir /app/backend --host 0.0.0.0 --port 18794
 bin/unifai agent status acme      # Ready
 ```
 
+- `--model openai/gpt-5.4` sets the model for this agent only (other agents keep the provider's default). Claude Haiku was sometimes stopped by the provider's own content filter on the injection scenes.
 - `--app-dir` is needed: the sandbox starts the command from its own working directory, not the image's `WORKDIR`.
 - Don't use port 5500 inside the sandbox: the sandbox runtime already listens there (the agent fails with "address already in use"). The KYC agent uses 18793; Acme uses 18794. Callers still reach it at `https://default--acme.unifai.local:8080`.
 
@@ -59,7 +64,7 @@ kubectl -n unifai rollout status deploy/acme-web
 Add a second site to `/etc/caddy/Caddyfile`, next to the KYC one, with the same basic auth (every case makes real, billed model calls):
 
 ```
-acme.<EIP-with-dashes>.nip.io {
+acme-<EIP-with-dashes>.nip.io {
   basic_auth { demo <same hash as the KYC site> }
   reverse_proxy <acme-web ClusterIP>:5001
 }
